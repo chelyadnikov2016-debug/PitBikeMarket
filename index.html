@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Сверка прайс-листов</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   :root{
     --bg:#f5f7fa; --card:#fff; --border:#dde3ea; --text:#1f2933; --muted:#6b7785;
@@ -18,10 +19,25 @@
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
   @media(max-width:900px){.grid{grid-template-columns:1fr}}
   .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
-  .file-input input[type=file]{font-size:14px}
-  .status{font-size:13px;color:var(--muted);margin-top:6px}
+  .dropzone{border:2px dashed var(--border);border-radius:8px;padding:18px;text-align:center;
+            cursor:pointer;transition:.15s;background:#fafbfc;font-size:14px}
+  .dropzone:hover,.dropzone.over{border-color:var(--accent);background:#eff6ff}
+  .dropzone small{display:block;color:var(--muted);margin-top:4px;font-size:12px}
+  .or-row{display:flex;align-items:center;gap:8px;margin:14px 0 6px;
+          color:var(--muted);font-size:12px}
+  .or-row::before,.or-row::after{content:'';flex:1;height:1px;background:var(--border)}
+  .paste{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:6px;
+         font-family:inherit;font-size:13px;resize:vertical;min-height:56px}
+  .url-row{display:flex;gap:6px}
+  .url-row input{flex:1;padding:6px 10px;border:1px solid var(--border);
+                 border-radius:6px;font-size:13px}
+  .url-row button{padding:6px 14px;border:1px solid var(--accent);background:var(--accent);
+                  color:#fff;border-radius:6px;cursor:pointer;font-size:13px;white-space:nowrap}
+  .status{font-size:13px;color:var(--muted);margin-top:10px}
   .header-row{margin:8px 0;font-size:12px;color:var(--muted)}
-  .header-row input{width:64px;padding:2px 4px;border:1px solid var(--border);border-radius:4px}
+  .header-row input,.header-row select{width:64px;padding:2px 4px;border:1px solid var(--border);
+    border-radius:4px;font-size:12px}
+  .header-row select{width:auto;min-width:120px}
   .preview{max-height:150px;overflow:auto;border:1px solid var(--border);
            border-radius:6px;margin:10px 0;font-size:12px}
   .preview table{border-collapse:collapse;width:100%}
@@ -87,34 +103,15 @@
 
 <h1>Сверка прайс-листов</h1>
 <p class="hint">
-  Загрузите два файла (CSV / TSV / HTML-таблица). Приложение приведёт артикулы к единому виду,
-  пересчитает цену и остаток в штуки с учётом упаковки и покажет: новые позиции, изменения цены
-  и наличия, неизменённые строки и ошибки. Одинаковые дубли учитываются один раз,
-  конфликтующие — уходят на проверку. Нулевой остаток допустим, но помечается как «недоступен».
+  Загрузите два источника в любом формате: <b>Excel (.xls/.xlsx/.ods), CSV, TSV, HTML</b>, перетащите файл,
+  <b>вставьте данные из Google Sheets / Excel прямо в поле</b> или укажите <b>ссылку Google Sheets</b>
+  (лист должен быть открыт по ссылке). Приложение приведёт артикулы к единому виду, пересчитает цену
+  и остаток в штуки с учётом упаковки и покажет: новые позиции, изменения цены и наличия, неизменённые
+  строки и ошибки. Одинаковые дубли учитываются один раз, конфликтующие — на проверку. Нулевой остаток
+  допустим, но помечается как «недоступен для публикации».
 </p>
 
-<div class="grid">
-  <div class="card">
-    <h2>Файл A — старый</h2>
-    <div class="file-input"><input type="file" id="fileA" accept=".csv,.txt,.tsv,.html,.htm"></div>
-    <div class="status" id="statusA">Файл не загружен</div>
-    <div class="header-row" id="headerWrapA" style="display:none">
-      Строка заголовков: <input type="number" id="headerIdxA" min="1" value="1">
-    </div>
-    <div class="preview" id="previewA"></div>
-    <div class="map-grid" id="mapA"></div>
-  </div>
-  <div class="card">
-    <h2>Файл B — новый</h2>
-    <div class="file-input"><input type="file" id="fileB" accept=".csv,.txt,.tsv,.html,.htm"></div>
-    <div class="status" id="statusB">Файл не загружен</div>
-    <div class="header-row" id="headerWrapB" style="display:none">
-      Строка заголовков: <input type="number" id="headerIdxB" min="1" value="1">
-    </div>
-    <div class="preview" id="previewB"></div>
-    <div class="map-grid" id="mapB"></div>
-  </div>
-</div>
+<div class="grid" id="grid"></div>
 
 <div class="options">
   <label>Цена указана:
@@ -141,13 +138,15 @@
 </div>
 
 <script>
-/* ============ Утилиты ============ */
+/* ============================================================
+   0. Общие утилиты
+   ============================================================ */
+const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const fmtNum = n => (n == null || isNaN(n)) ? '—' : nf.format(n);
-const fmtRaw = n => (n == null || isNaN(n)) ? '' : String(n);
 
 function toNumber(v) {
   if (v == null) return NaN;
@@ -168,13 +167,13 @@ function normalizeSKU(v) {
 }
 
 const round = (n, d) => { const f = Math.pow(10, d); return Math.round(n * f) / f; };
-const approxEq = (a, b) => {
-  if (isNaN(a) && isNaN(b)) return true;
-  if (isNaN(a) || isNaN(b)) return false;
-  return Math.abs(a - b) < 1e-6;
-};
+const approxEq = (a, b) => (isNaN(a) && isNaN(b)) || Math.abs(a - b) < 1e-6;
 
-/* ============ Парсеры ============ */
+function setStatus(side, msg) { $('status' + side).textContent = msg; }
+
+/* ============================================================
+   1. Парсеры (CSV / HTML / XLSX)
+   ============================================================ */
 function detectDelimiter(text) {
   const sample = text.split(/\r?\n/).slice(0, 8).join('\n');
   const counts = {',':0, ';':0, '\t':0, '|':0};
@@ -226,13 +225,123 @@ function parseHTMLTable(text) {
   return rows;
 }
 
-async function loadFile(file) {
-  const text = await file.text();
-  const isHtml = /\.html?$/i.test(file.name) || /^\s*</.test(text);
-  return isHtml ? parseHTMLTable(text) : parseCSV(text);
+function isBinarySpreadsheet(buf) {
+  const a = new Uint8Array(buf, 0, Math.min(buf.byteLength, 4));
+  // ZIP (xlsx, xlsm, xlsb, ods)
+  if (a[0]===0x50 && a[1]===0x4B) return true;
+  // OLE2 (xls)
+  if (a[0]===0xD0 && a[1]===0xCF && a[2]===0x11 && a[3]===0xE0) return true;
+  return false;
 }
 
-/* ============ Определение колонок ============ */
+function readXLSX(buf) {
+  if (typeof XLSX === 'undefined')
+    throw new Error('Библиотека XLSX не загружена. Проверьте интернет или сохраните файл как CSV.');
+  const wb = XLSX.read(buf, { type: 'array' });
+  const sheetName = wb.SheetNames[0];
+  return { wb, sheetName };
+}
+
+function sheetToRows(wb, name) {
+  return XLSX.utils.sheet_to_json(wb.Sheets[name], {
+    header: 1, raw: false, defval: '', blankrows: true
+  });
+}
+
+/* ============================================================
+   2. Загрузка из разных источников
+   ============================================================ */
+async function handleFile(side, file) {
+  try {
+    setStatus(side, 'Чтение файла…');
+    const name = (file.name || '').toLowerCase();
+    const buf = await file.arrayBuffer();
+
+    if (isBinarySpreadsheet(buf)) {
+      const { wb, sheetName } = readXLSX(buf);
+      const rows = sheetToRows(wb, sheetName);
+      setFile(side, file.name, rows, { workbook: wb, sheetName });
+      return;
+    }
+
+    const text = new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, '');
+    const trimmed = text.trim();
+
+    if (/\.(html?|mht|mhtml|xml)$/.test(name) ||
+        /^<(!doctype|html|table|thead|tbody|tr|td|th|workbook)/i.test(trimmed)) {
+      if (/^<\?xml/i.test(trimmed) && typeof XLSX !== 'undefined') {
+        try {
+          const wb = XLSX.read(buf, { type: 'array' });
+          const sheetName = wb.SheetNames[0];
+          setFile(side, file.name, sheetToRows(wb, sheetName),
+                  { workbook: wb, sheetName });
+          return;
+        } catch(_) { /* fall through to HTML parse */ }
+      }
+      setFile(side, file.name, parseHTMLTable(text));
+      return;
+    }
+
+    // CSV / TSV / TXT (default)
+    setFile(side, file.name, parseCSV(text));
+  } catch (err) {
+    console.error(err);
+    alert('Ошибка чтения файла: ' + err.message);
+    setStatus(side, 'Ошибка: ' + err.message);
+  }
+}
+
+function setFile(side, fileName, rows, extra = {}) {
+  if (!rows || !rows.length) {
+    alert('Таблица пуста или не распознана: ' + fileName);
+    return;
+  }
+  const headerIndex = detectHeaderIndex(rows);
+  const headers = (rows[headerIndex] || []).map(String);
+  if (!headers.length) {
+    alert('Не удалось определить строку заголовков');
+    return;
+  }
+  const mapping = detectMapping(headers);
+  state[side] = { fileName, rows, headerIndex, headers, mapping, ...extra };
+  $('resultsWrap').style.display = 'none';
+  renderSide(side);
+  updateCompareBtn();
+}
+
+async function importGoogleSheet(side) {
+  const input = $('url' + side);
+  const url = input.value.trim();
+  if (!url) return;
+  const m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (!m) { alert('Не удалось распознать ID таблицы Google Sheets в ссылке'); return; }
+  const id = m[1];
+  const gidM = url.match(/[#&?]gid=(\d+)/);
+  const gid = gidM ? gidM[1] : '0';
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}`;
+  try {
+    setStatus(side, 'Загрузка из Google Sheets…');
+    const res = await fetch(csvUrl);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    const rows = parseCSV(text);
+    if (!rows.length) throw new Error('Пустая таблица');
+    setFile(side, 'google-sheets-' + id + '.csv', rows);
+  } catch (err) {
+    alert(
+      'Не удалось загрузить Google Sheets.\n\n' +
+      'Причина: ' + err.message + '\n\n' +
+      'Убедитесь, что:\n' +
+      '1. Доступ к таблице — «Все, у кого есть ссылка» (Настройки доступа).\n' +
+      '2. Или скопируйте данные (Ctrl+A, затем Ctrl+C) и вставьте в поле «Или вставьте таблицу».'
+    );
+    setStatus(side, 'Ошибка: ' + err.message);
+  }
+}
+
+/* ============================================================
+   3. Определение колонок
+   ============================================================ */
 const COLUMN_PATTERNS = {
   sku:       [/артикул/i, /\bsku\b/i, /\bкод\b/i, /article/i, /^id$/i, /номер/i],
   name:      [/назван/i, /наимен/i, /\bname\b/i, /товар/i, /описан/i, /\btitle\b/i],
@@ -272,38 +381,122 @@ function detectMapping(headers) {
   return mapping;
 }
 
-/* ============ Состояние ============ */
+/* ============================================================
+   4. Состояние и отрисовка панелей загрузки
+   ============================================================ */
 const state = { A: null, B: null, results: null };
 
-function setFile(side, fileName, rows) {
-  if (!rows.length) { alert('Не удалось прочитать таблицу из файла: ' + fileName); return; }
-  const headerIndex = detectHeaderIndex(rows);
-  const headers = rows[headerIndex].map(String);
-  const mapping = detectMapping(headers);
-  state[side] = { fileName, rows, headerIndex, headers, mapping };
-  document.getElementById('resultsWrap').style.display = 'none';
-  renderSide(side);
-  updateCompareBtn();
+function buildSidePanel(side, title) {
+  return `
+    <div class="card">
+      <h2>${title}</h2>
+      <div class="dropzone" id="drop${side}">
+        <div>📁 Перетащите файл сюда или <b>нажмите для выбора</b></div>
+        <small>Excel (.xls/.xlsx/.ods), CSV, TSV, HTML, XML</small>
+      </div>
+      <input type="file" id="file${side}" style="display:none"
+        accept=".csv,.tsv,.txt,.html,.htm,.xls,.xlsx,.xlsm,.xlsb,.ods,.fods,.xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
+
+      <div class="or-row">или вставьте таблицу</div>
+      <textarea id="paste${side}" class="paste" rows="3"
+        placeholder="Ctrl+A / Ctrl+C в Google Sheets или Excel → вставьте сюда (Ctrl+V)"></textarea>
+
+      <div class="or-row">или ссылка Google Sheets</div>
+      <div class="url-row">
+        <input type="url" id="url${side}"
+          placeholder="https://docs.google.com/spreadsheets/d/…">
+        <button type="button" onclick="importGoogleSheet('${side}')">Открыть</button>
+      </div>
+
+      <div class="status" id="status${side}">Файл не загружен</div>
+      <div class="header-row" id="sheetWrap${side}" style="display:none">
+        Лист: <select id="sheetSel${side}"></select>
+      </div>
+      <div class="header-row" id="headerWrap${side}" style="display:none">
+        Строка заголовков: <input type="number" id="headerIdx${side}" min="1" value="1">
+      </div>
+      <div class="preview" id="preview${side}"></div>
+      <div class="map-grid" id="map${side}"></div>
+    </div>`;
+}
+
+function initSide(side) {
+  const drop = $('drop' + side);
+  const fileInput = $('file' + side);
+
+  drop.addEventListener('click', () => fileInput.click());
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    const f = e.dataTransfer.files[0];
+    if (f) handleFile(side, f);
+  });
+  fileInput.addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (f) handleFile(side, f);
+  });
+
+  const paste = $('paste' + side);
+  paste.addEventListener('paste', () => {
+    setTimeout(() => {
+      const text = paste.value;
+      if (text.trim().length < 3) return;
+      const rows = parseCSV(text);
+      if (rows.length) setFile(side, 'вставка из буфера', rows);
+    }, 30);
+  });
+
+  $('headerIdx' + side).addEventListener('change', e => {
+    const d = state[side];
+    if (!d) return;
+    const idx = Math.max(0, Math.min(d.rows.length - 1, (+e.target.value || 1) - 1));
+    d.headerIndex = idx;
+    d.headers = (d.rows[idx] || []).map(String);
+    d.mapping = detectMapping(d.headers);
+    renderSide(side);
+  });
 }
 
 function renderSide(side) {
   const d = state[side];
-  const previewEl = document.getElementById('preview' + side);
-  const mapEl     = document.getElementById('map' + side);
-  const statusEl  = document.getElementById('status' + side);
-  const wrapEl    = document.getElementById('headerWrap' + side);
-  const inputEl   = document.getElementById('headerIdx' + side);
+  const previewEl = $('preview' + side);
+  const mapEl     = $('map' + side);
+  const statusEl  = $('status' + side);
+  const wrapEl    = $('headerWrap' + side);
+  const inputEl   = $('headerIdx' + side);
+  const sheetWrap = $('sheetWrap' + side);
 
   if (!d) {
     previewEl.innerHTML = ''; mapEl.innerHTML = '';
     statusEl.textContent = 'Файл не загружен';
     wrapEl.style.display = 'none';
+    sheetWrap.style.display = 'none';
     return;
   }
   wrapEl.style.display = 'block';
   inputEl.value = d.headerIndex + 1;
   inputEl.max = d.rows.length;
-  statusEl.textContent = `${d.fileName} — ${d.rows.length} строк`;
+  statusEl.textContent = `${d.fileName} — ${d.rows.length} строк, колонок: ${d.headers.length}`;
+
+  // Селектор листа для многолистовых книг
+  if (d.workbook && d.workbook.SheetNames.length > 1) {
+    sheetWrap.style.display = 'block';
+    const sel = $('sheetSel' + side);
+    sel.innerHTML = d.workbook.SheetNames
+      .map(n => `<option value="${escapeHtml(n)}"${n === d.sheetName ? ' selected' : ''}>${escapeHtml(n)}</option>`)
+      .join('');
+    sel.onchange = () => {
+      d.sheetName = sel.value;
+      d.rows = sheetToRows(d.workbook, d.sheetName);
+      d.headerIndex = detectHeaderIndex(d.rows);
+      d.headers = d.rows[d.headerIndex].map(String);
+      d.mapping = detectMapping(d.headers);
+      renderSide(side);
+    };
+  } else {
+    sheetWrap.style.display = 'none';
+  }
 
   const end = Math.min(d.rows.length, d.headerIndex + 6);
   let html = '<table>';
@@ -330,8 +523,7 @@ function renderMapping(container, side) {
   for (const [key, label] of fields) {
     const wrap = document.createElement('div');
     wrap.className = 'map-row';
-    const lbl = document.createElement('label');
-    lbl.textContent = label;
+    const lbl = document.createElement('label'); lbl.textContent = label;
     const sel = document.createElement('select');
     sel.innerHTML = '<option value="-1">— не использовать —</option>' +
       d.headers.map((h, i) =>
@@ -344,14 +536,16 @@ function renderMapping(container, side) {
 }
 
 function updateCompareBtn() {
-  document.getElementById('compareBtn').disabled = !(state.A && state.B);
+  $('compareBtn').disabled = !(state.A && state.B);
 }
 
-/* ============ Извлечение и нормализация ============ */
+/* ============================================================
+   5. Извлечение, нормализация, группировка
+   ============================================================ */
 function extractItems(d) {
   if (!d) return [];
-  const priceMode = document.getElementById('optPriceMode').value;
-  const stockMode = document.getElementById('optStockMode').value;
+  const priceMode = $('optPriceMode').value;
+  const stockMode = $('optStockMode').value;
   const { rows, headerIndex, mapping } = d;
   const items = [];
 
@@ -368,12 +562,11 @@ function extractItems(d) {
     const rawPack  = get('packaging');
 
     const issues = [];
-
     if (!sku) issues.push({ level:'error', msg:'Пустой или некорректный артикул' });
 
     const priceNum = toNumber(rawPrice);
-    if (isNaN(priceNum))      issues.push({ level:'error', msg:'Пустая или некорректная цена' });
-    else if (priceNum < 0)    issues.push({ level:'error', msg:'Отрицательная цена' });
+    if (isNaN(priceNum))    issues.push({ level:'error', msg:'Пустая или некорректная цена' });
+    else if (priceNum < 0)  issues.push({ level:'error', msg:'Отрицательная цена' });
 
     let stockNum = toNumber(rawStock);
     if (isNaN(stockNum)) {
@@ -395,7 +588,7 @@ function extractItems(d) {
       } else packNum = p;
     }
 
-    let priceUnit = priceNum;
+    let priceUnit  = priceNum;
     let stockUnits = stockNum;
     if (!isNaN(packNum) && packNum > 0) {
       priceUnit  = priceMode === 'pack' ? priceNum / packNum : priceNum;
@@ -441,12 +634,12 @@ function resolveGroup(list) {
   return { type:'duplicate-conflict', items:list, rows:list.map(it => it.rowNumber) };
 }
 
-/* ============ Сравнение ============ */
+/* ============================================================
+   6. Сравнение
+   ============================================================ */
 function compare(oldFile, newFile) {
-  const oldItems = extractItems(oldFile);
-  const newItems = extractItems(newFile);
-  const oldG = groupItems(oldItems);
-  const newG = groupItems(newItems);
+  const oldG = groupItems(extractItems(oldFile));
+  const newG = groupItems(extractItems(newFile));
 
   const errors = [];
   const errorSkus = new Set();
@@ -512,7 +705,7 @@ function compare(oldFile, newFile) {
       removed.push({ sku, oldItem:o.item, oldRows:o.rows });
     } else if (!o && n) {
       newPositions.push({ sku, newItem:n.item, newRows:n.rows });
-    } else if (o && n) {
+    } else {
       const pCh = !approxEq(o.item.priceUnit, n.item.priceUnit);
       const sCh = !approxEq(o.item.stockUnits, n.item.stockUnits);
       if (pCh) priceChanges.push({ sku, oldItem:o.item, newItem:n.item,
@@ -527,7 +720,9 @@ function compare(oldFile, newFile) {
   return { newPositions, priceChanges, stockChanges, unchanged, removed, errors };
 }
 
-/* ============ Отрисовка результатов ============ */
+/* ============================================================
+   7. Отрисовка результатов
+   ============================================================ */
 const TABS = [
   { key:'newPositions', label:'Новые позиции' },
   { key:'priceChanges', label:'Изменения цены' },
@@ -539,10 +734,10 @@ const TABS = [
 
 function renderResults(res) {
   state.results = res;
-  const tabsEl = document.getElementById('tabs');
-  const panelsEl = document.getElementById('panels');
+  const tabsEl = $('tabs');
+  const panelsEl = $('panels');
   tabsEl.innerHTML = ''; panelsEl.innerHTML = '';
-  document.getElementById('resultsWrap').style.display = '';
+  $('resultsWrap').style.display = '';
 
   TABS.forEach((t, idx) => {
     const count = (res[t.key] || []).length;
@@ -572,7 +767,8 @@ const emptyMsg = () => '<div class="empty">Нет записей в этой к�
 
 function skuCell(sku, item) {
   const raw = item?.rawSku ?? '';
-  const extra = raw && raw !== sku ? `<div class="note">исходный: ${escapeHtml(raw)}</div>` : '';
+  const extra = raw && raw !== sku
+    ? `<div class="note">исходный: ${escapeHtml(raw)}</div>` : '';
   return `<span class="sku">${escapeHtml(sku)}</span>${extra}`;
 }
 
@@ -610,7 +806,7 @@ function deltaBadge(oldV, newV, higherIsBad) {
 function packCell(a, b) {
   const fa = (a != null && !isNaN(a)) ? fmtNum(a) : '—';
   const fb = (b != null && !isNaN(b)) ? fmtNum(b) : '—';
-  return (fa === fb) ? fa : `${fa} → ${fb}`;
+  return fa === fb ? fa : `${fa} → ${fb}`;
 }
 
 function panelHead(title, n) {
@@ -685,4 +881,121 @@ function renderStocks(list) {
 }
 
 function renderUnchanged(list) {
-  const rows = list.map
+  const rows = list.map(({sku, oldItem:o, newItem:n, oldRows, newRows}) => `
+    <tr>
+      <td>${skuCell(sku, n)} ${dupBadge([...oldRows, ...newRows])}</td>
+      <td>${escapeHtml(n.name || o.name || '—')}</td>
+      <td>${fmtNum(n.priceUnit)}</td>
+      <td>${fmtNum(n.stockUnits)}</td>
+      <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
+      <td>${stockBadge(n)}</td>
+    </tr>`).join('');
+  return panelHead('Позиций без изменений', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th>
+      <th>Строки A / B</th><th>Статус</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderErrors(list) {
+  const rows = list.map(e => `
+    <tr>
+      <td>${skuCell(e.sku, null)}</td>
+      <td><span class="badge info">${e.side}</span></td>
+      <td>${escapeHtml(e.message)}</td>
+      <td>${e.rows.join(', ')}</td>
+      <td>${e.items.slice(0,3).map(it => `
+        <details><summary>стр. ${it.rowNumber}</summary>
+          <div>${escapeHtml(it.raw.join(' | '))}</div>
+        </details>`).join('')}
+        ${e.items.length > 3 ? `<div class="note">…и ещё ${e.items.length-3}</div>` : ''}
+      </td>
+    </tr>`).join('');
+  return panelHead('Ошибок и конфликтов', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Файл</th><th>Проблема</th><th>Строки</th><th>Исходные данные</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderRemoved(list) {
+  const rows = list.map(({sku, oldItem:o, oldRows}) => `
+    <tr>
+      <td>${skuCell(sku, o)} ${dupBadge(oldRows)}</td>
+      <td>${escapeHtml(o.name || '—')}</td>
+      <td>${fmtNum(o.priceUnit)}</td>
+      <td>${fmtNum(o.stockUnits)}</td>
+      <td>${oldRows.join(', ')}</td>
+    </tr>`).join('');
+  return panelHead('Позиций, которых нет в новом файле', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th><th>Строка A</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ============================================================
+   8. Экспорт CSV
+   ============================================================ */
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function exportCSV() {
+  const r = state.results;
+  if (!r) return;
+  const lines = [];
+  const push = (...cells) => lines.push(cells.map(csvCell).join(','));
+
+  push('Категория','Артикул','Название',
+       'Цена за шт (A)','Цена за шт (B)',
+       'Остаток шт (A)','Остаток шт (B)',
+       'Упаковка (A)','Упаковка (B)',
+       'Строки A','Строки B','Примечание');
+
+  const addRow = (cat, sku, name, o, n, oRows, nRows, note) => {
+    push(cat, sku, name || '',
+         o?.priceUnit ?? '', n?.priceUnit ?? '',
+         o?.stockUnits ?? '', n?.stockUnits ?? '',
+         (o && !isNaN(o.pack)) ? o.pack : '',
+         (n && !isNaN(n.pack)) ? n.pack : '',
+         (oRows||[]).join(' '), (nRows||[]).join(' '), note || '');
+  };
+
+  for (const x of r.newPositions) addRow('Новая', x.sku, x.newItem.name, null, x.newItem, [], x.newRows);
+  for (const x of r.priceChanges) addRow('Изменение цены', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
+  for (const x of r.stockChanges) addRow('Изменение наличия', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
+  for (const x of r.unchanged)    addRow('Без изменений', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
+  for (const x of r.removed)      addRow('Удалена', x.sku, x.oldItem.name, x.oldItem, null, x.oldRows, []);
+  for (const e of r.errors) {
+    push('Ошибка', e.sku, '', '', '', '', '', '', '',
+         e.rows.join(' '), '', `[${e.side}] ${e.message}`);
+  }
+
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type:'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'сверка.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================
+   9. Инициализация
+   ============================================================ */
+(function init() {
+  $('grid').innerHTML = buildSidePanel('A', 'Файл A — старый') +
+                        buildSidePanel('B', 'Файл B — новый');
+  initSide('A');
+  initSide('B');
+
+  $('compareBtn').onclick = () => {
+    if (!state.A || !state.B) return;
+    const res = compare(state.A, state.B);
+    renderResults(res);
+    $('resultsWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  $('exportBtn').onclick = exportCSV;
+})();
+</script>
+</body>
+</html>
