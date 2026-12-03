@@ -227,10 +227,8 @@ function parseHTMLTable(text) {
 
 function isBinarySpreadsheet(buf) {
   const a = new Uint8Array(buf, 0, Math.min(buf.byteLength, 4));
-  // ZIP (xlsx, xlsm, xlsb, ods)
-  if (a[0]===0x50 && a[1]===0x4B) return true;
-  // OLE2 (xls)
-  if (a[0]===0xD0 && a[1]===0xCF && a[2]===0x11 && a[3]===0xE0) return true;
+  if (a[0]===0x50 && a[1]===0x4B) return true;                 // zip: xlsx/xlsm/xlsb/ods
+  if (a[0]===0xD0 && a[1]===0xCF && a[2]===0x11 && a[3]===0xE0) return true; // xls
   return false;
 }
 
@@ -238,8 +236,7 @@ function readXLSX(buf) {
   if (typeof XLSX === 'undefined')
     throw new Error('Библиотека XLSX не загружена. Проверьте интернет или сохраните файл как CSV.');
   const wb = XLSX.read(buf, { type: 'array' });
-  const sheetName = wb.SheetNames[0];
-  return { wb, sheetName };
+  return { wb, sheetName: wb.SheetNames[0] };
 }
 
 function sheetToRows(wb, name) {
@@ -259,8 +256,7 @@ async function handleFile(side, file) {
 
     if (isBinarySpreadsheet(buf)) {
       const { wb, sheetName } = readXLSX(buf);
-      const rows = sheetToRows(wb, sheetName);
-      setFile(side, file.name, rows, { workbook: wb, sheetName });
+      setFile(side, file.name, sheetToRows(wb, sheetName), { workbook: wb, sheetName });
       return;
     }
 
@@ -273,16 +269,14 @@ async function handleFile(side, file) {
         try {
           const wb = XLSX.read(buf, { type: 'array' });
           const sheetName = wb.SheetNames[0];
-          setFile(side, file.name, sheetToRows(wb, sheetName),
-                  { workbook: wb, sheetName });
+          setFile(side, file.name, sheetToRows(wb, sheetName), { workbook: wb, sheetName });
           return;
-        } catch(_) { /* fall through to HTML parse */ }
+        } catch(_) { /* fall through */ }
       }
       setFile(side, file.name, parseHTMLTable(text));
       return;
     }
 
-    // CSV / TSV / TXT (default)
     setFile(side, file.name, parseCSV(text));
   } catch (err) {
     console.error(err);
@@ -298,10 +292,7 @@ function setFile(side, fileName, rows, extra = {}) {
   }
   const headerIndex = detectHeaderIndex(rows);
   const headers = (rows[headerIndex] || []).map(String);
-  if (!headers.length) {
-    alert('Не удалось определить строку заголовков');
-    return;
-  }
+  if (!headers.length) { alert('Не удалось определить строку заголовков'); return; }
   const mapping = detectMapping(headers);
   state[side] = { fileName, rows, headerIndex, headers, mapping, ...extra };
   $('resultsWrap').style.display = 'none';
@@ -479,7 +470,6 @@ function renderSide(side) {
   inputEl.max = d.rows.length;
   statusEl.textContent = `${d.fileName} — ${d.rows.length} строк, колонок: ${d.headers.length}`;
 
-  // Селектор листа для многолистовых книг
   if (d.workbook && d.workbook.SheetNames.length > 1) {
     sheetWrap.style.display = 'block';
     const sel = $('sheetSel' + side);
@@ -635,11 +625,84 @@ function resolveGroup(list) {
 }
 
 /* ============================================================
-   6. Сравнение
+   6. Определение причины удаления
+   ============================================================ */
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = new Array(n + 1), curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i-1] === b[j-1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j-1] + 1, prev[j-1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+
+function detectRemovedReason(oldItem, newItems, errorSkus) {
+  const normName = s => String(s || '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+  const oldSku  = oldItem.sku;
+  const oldName = normName(oldItem.name);
+
+  // 1) В B есть товар с тем же названием под другим артикулом
+  if (oldName) {
+    const sameName = newItems.filter(it => normName(it.name) === oldName);
+    if (sameName.length) {
+      const info = sameName.slice(0, 3).map(it =>
+        `${it.rawSku || it.sku || '(без артикула)'} (стр. ${it.rowNumber})`
+      ).join(', ');
+      const hasErr = sameName.some(it => errorSkus.has(it.sku));
+      return {
+        type: 'renamed',
+        label: 'сменён артикул?',
+        note: `Тот же товар в B под артикулом ${info}` +
+              (hasErr ? ' — с ошибкой, см. вкладку Ошибки' : '')
+      };
+    }
+  }
+
+  // 2) Похожий артикул (возможная опечатка)
+  let best = null, bestDist = Infinity;
+  const maxDist = Math.max(1, Math.floor(Math.min(oldSku.length, 12) / 5));
+  for (const it of newItems) {
+    if (!it.sku || it.sku === oldSku) continue;
+    const d = levenshtein(oldSku, it.sku);
+    if (d < bestDist && d <= maxDist) { bestDist = d; best = it; }
+  }
+  if (best) {
+    const errNote = errorSkus.has(best.sku) ? ' — есть, но с ошибкой (см. Ошибки)' : '';
+    return {
+      type: 'typo',
+      label: 'опечатка?',
+      note: `Похожий артикул в B: ${best.rawSku || best.sku} ` +
+            `(стр. ${best.rowNumber}, расстояние ${bestDist})${errNote}`
+    };
+  }
+
+  // 3) Ничего похожего
+  return {
+    type: 'absent',
+    label: 'удалён',
+    note: 'Отсутствует в новом файле B'
+  };
+}
+
+/* ============================================================
+   7. Сравнение
    ============================================================ */
 function compare(oldFile, newFile) {
-  const oldG = groupItems(extractItems(oldFile));
-  const newG = groupItems(extractItems(newFile));
+  const oldItems = extractItems(oldFile);
+  const newItems = extractItems(newFile);
+  const oldG = groupItems(oldItems);
+  const newG = groupItems(newItems);
 
   const errors = [];
   const errorSkus = new Set();
@@ -717,11 +780,16 @@ function compare(oldFile, newFile) {
     }
   }
 
+  // Причина удаления для каждой удалённой позиции
+  for (const x of removed) {
+    x.reason = detectRemovedReason(x.oldItem, newItems, errorSkus);
+  }
+
   return { newPositions, priceChanges, stockChanges, unchanged, removed, errors };
 }
 
 /* ============================================================
-   7. Отрисовка результатов
+   8. Отрисовка результатов
    ============================================================ */
 const TABS = [
   { key:'newPositions', label:'Новые позиции' },
@@ -788,6 +856,23 @@ function stockBadge(item) {
   return parts.join(' ');
 }
 
+/* Остаток + пометки под числом (вместо отдельного столбца «Статус») */
+function stockCell(item) {
+  if (!item) return '—';
+  const badges = stockBadge(item);
+  return badges
+    ? `${fmtNum(item.stockUnits)}<div class="note">${badges}</div>`
+    : fmtNum(item.stockUnits);
+}
+
+function reasonBadge(r) {
+  if (!r) return '';
+  const cls = r.type === 'renamed' ? 'info'
+            : r.type === 'typo'    ? 'warn'
+            : 'muted';
+  return `<span class="badge ${cls}">${escapeHtml(r.label)}</span>`;
+}
+
 function changeSpan(oldV, newV, higherIsBad) {
   const up = newV > oldV;
   const cls = up === higherIsBad ? 'chg-bad' : 'chg-good';
@@ -833,15 +918,14 @@ function renderNew(list) {
       <td>${skuCell(sku, it)} ${dupBadge(newRows)}</td>
       <td>${escapeHtml(it.name || '—')}</td>
       <td>${fmtNum(it.priceUnit)}</td>
-      <td>${fmtNum(it.stockUnits)}</td>
+      <td>${stockCell(it)}</td>
       <td>${(it.pack != null && !isNaN(it.pack)) ? fmtNum(it.pack) : '—'}</td>
       <td>${newRows.join(', ')}</td>
-      <td>${stockBadge(it)}</td>
     </tr>`).join('');
   return panelHead('Новых позиций', list.length) +
     `<table class="data"><thead><tr>
       <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th>
-      <th>Упаковка</th><th>Строка B в таблице</th><th>Статус</th>
+      <th>Упаковка</th><th>Строка B</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -852,14 +936,13 @@ function renderPrices(list) {
       <td>${escapeHtml(n.name || o.name || '—')}</td>
       <td>${changeSpan(o.priceUnit, n.priceUnit, true)} ${deltaBadge(o.priceUnit, n.priceUnit, true)}</td>
       <td>${packCell(o.pack, n.pack)}</td>
-      <td>${fmtNum(n.stockUnits)}</td>
+      <td>${stockCell(n)}</td>
       <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
-      <td>${stockBadge(n)}</td>
     </tr>`).join('');
   return panelHead('Изменений цены', list.length) +
     `<table class="data"><thead><tr>
       <th>Артикул</th><th>Название</th><th>Цена за шт (было → стало)</th>
-      <th>Упаковка A → B</th><th>Остаток, шт (B)</th><th>Строки A / B</th><th>Статус</th>
+      <th>Упаковка A → B</th><th>Остаток, шт (B)</th><th>Строки A / B</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -871,12 +954,11 @@ function renderStocks(list) {
       <td>${changeSpan(o.stockUnits, n.stockUnits, false)} ${deltaBadge(o.stockUnits, n.stockUnits, false)}</td>
       <td>${fmtNum(n.priceUnit)}</td>
       <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
-      <td>${stockBadge(n)}</td>
     </tr>`).join('');
   return panelHead('Изменений наличия', list.length) +
     `<table class="data"><thead><tr>
       <th>Артикул</th><th>Название</th><th>Остаток, шт (было → стало)</th>
-      <th>Цена за шт (B)</th><th>Строки A / B</th><th>Статус</th>
+      <th>Цена за шт (B)</th><th>Строки A / B</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -886,14 +968,13 @@ function renderUnchanged(list) {
       <td>${skuCell(sku, n)} ${dupBadge([...oldRows, ...newRows])}</td>
       <td>${escapeHtml(n.name || o.name || '—')}</td>
       <td>${fmtNum(n.priceUnit)}</td>
-      <td>${fmtNum(n.stockUnits)}</td>
+      <td>${stockCell(n)}</td>
       <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
-      <td>${stockBadge(n)}</td>
     </tr>`).join('');
   return panelHead('Позиций без изменений', list.length) +
     `<table class="data"><thead><tr>
       <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th>
-      <th>Строки A / B</th><th>Статус</th>
+      <th>Строки A / B</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -918,22 +999,25 @@ function renderErrors(list) {
 }
 
 function renderRemoved(list) {
-  const rows = list.map(({sku, oldItem:o, oldRows}) => `
+  const rows = list.map(({sku, oldItem:o, oldRows, reason}) => `
     <tr>
       <td>${skuCell(sku, o)} ${dupBadge(oldRows)}</td>
       <td>${escapeHtml(o.name || '—')}</td>
       <td>${fmtNum(o.priceUnit)}</td>
       <td>${fmtNum(o.stockUnits)}</td>
       <td>${oldRows.join(', ')}</td>
+      <td>${reasonBadge(reason)}
+          <div class="note">${escapeHtml(reason?.note || '')}</div></td>
     </tr>`).join('');
   return panelHead('Позиций, которых нет в новом файле', list.length) +
     `<table class="data"><thead><tr>
-      <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th><th>Строка A</th>
+      <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th>
+      <th>Строка A</th><th>Причина удаления</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /* ============================================================
-   8. Экспорт CSV
+   9. Экспорт CSV
    ============================================================ */
 function csvCell(v) {
   const s = String(v ?? '');
@@ -950,25 +1034,28 @@ function exportCSV() {
        'Цена за шт (A)','Цена за шт (B)',
        'Остаток шт (A)','Остаток шт (B)',
        'Упаковка (A)','Упаковка (B)',
-       'Строки A','Строки B','Примечание');
+       'Строки A','Строки B','Примечание','Причина удаления');
 
-  const addRow = (cat, sku, name, o, n, oRows, nRows, note) => {
+  const addRow = (cat, sku, name, o, n, oRows, nRows, note, reason) => {
     push(cat, sku, name || '',
          o?.priceUnit ?? '', n?.priceUnit ?? '',
          o?.stockUnits ?? '', n?.stockUnits ?? '',
          (o && !isNaN(o.pack)) ? o.pack : '',
          (n && !isNaN(n.pack)) ? n.pack : '',
-         (oRows||[]).join(' '), (nRows||[]).join(' '), note || '');
+         (oRows||[]).join(' '), (nRows||[]).join(' '),
+         note || '', reason || '');
   };
 
   for (const x of r.newPositions) addRow('Новая', x.sku, x.newItem.name, null, x.newItem, [], x.newRows);
   for (const x of r.priceChanges) addRow('Изменение цены', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
   for (const x of r.stockChanges) addRow('Изменение наличия', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
   for (const x of r.unchanged)    addRow('Без изменений', x.sku, x.newItem.name, x.oldItem, x.newItem, x.oldRows, x.newRows);
-  for (const x of r.removed)      addRow('Удалена', x.sku, x.oldItem.name, x.oldItem, null, x.oldRows, []);
+  for (const x of r.removed)
+    addRow('Удалена', x.sku, x.oldItem.name, x.oldItem, null, x.oldRows, [],
+           '', x.reason ? x.reason.note : '');
   for (const e of r.errors) {
     push('Ошибка', e.sku, '', '', '', '', '', '', '',
-         e.rows.join(' '), '', `[${e.side}] ${e.message}`);
+         e.rows.join(' '), '', `[${e.side}] ${e.message}`, '');
   }
 
   const blob = new Blob(['\uFEFF' + lines.join('\n')], { type:'text/csv;charset=utf-8' });
@@ -980,7 +1067,7 @@ function exportCSV() {
 }
 
 /* ============================================================
-   9. Инициализация
+   10. Инициализация
    ============================================================ */
 (function init() {
   $('grid').innerHTML = buildSidePanel('A', 'Файл A — старый') +
