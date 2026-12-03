@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сверка прайс-листов</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --card:#fff; --border:#dde3ea; --text:#1f2933; --muted:#6b7785;
+    --accent:#2563eb; --green:#16a34a; --red:#dc2626;
+  }
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       background:var(--bg);color:var(--text);margin:0;padding:24px;line-height:1.5}
+  h1{font-size:22px;margin:0 0 6px}
+  h2{font-size:15px;margin:0 0 12px}
+  .hint{font-size:13px;color:var(--muted);margin:0 0 20px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
+  .file-input input[type=file]{font-size:14px}
+  .status{font-size:13px;color:var(--muted);margin-top:6px}
+  .header-row{margin:8px 0;font-size:12px;color:var(--muted)}
+  .header-row input{width:64px;padding:2px 4px;border:1px solid var(--border);border-radius:4px}
+  .preview{max-height:150px;overflow:auto;border:1px solid var(--border);
+           border-radius:6px;margin:10px 0;font-size:12px}
+  .preview table{border-collapse:collapse;width:100%}
+  .preview td,.preview th{border-bottom:1px solid var(--border);padding:4px 8px;
+           white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+  .preview th{background:#f0f3f7;position:sticky;top:0}
+  .map-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+  .map-row{display:flex;flex-direction:column;gap:2px;font-size:12px}
+  .map-row label{color:var(--muted)}
+  .map-row select{padding:4px 6px;border:1px solid var(--border);border-radius:4px;
+           font-size:13px;background:#fff}
+  .options{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin:16px 0;
+           padding:12px 16px;background:var(--card);border:1px solid var(--border);
+           border-radius:10px;font-size:14px}
+  .options label{display:flex;align-items:center;gap:6px}
+  .options select{padding:4px 6px;border:1px solid var(--border);border-radius:4px}
+  button.primary{background:var(--accent);color:#fff;border:none;border-radius:8px;
+           padding:10px 20px;font-size:15px;cursor:pointer;font-weight:500}
+  button.primary:disabled{opacity:.5;cursor:not-allowed}
+  button.secondary{background:#fff;border:1px solid var(--border);border-radius:8px;
+           padding:8px 14px;cursor:pointer;font-size:13px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .tab{padding:8px 14px;border:none;background:transparent;cursor:pointer;font-size:14px;
+       border-bottom:2px solid transparent;color:var(--muted);border-radius:6px 6px 0 0}
+  .tab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  .tab .count{display:inline-block;background:#e5e9f0;border-radius:10px;padding:0 7px;
+       font-size:11px;margin-left:6px;min-width:18px;text-align:center}
+  .tab.active .count{background:#dbeafe;color:var(--accent)}
+  .tab-panel{display:none}
+  .tab-panel.active{display:block}
+  .results{background:var(--card);border:1px solid var(--border);border-top:none;
+       border-radius:0 0 10px 10px;padding:16px;min-height:100px}
+  table.data{width:100%;border-collapse:collapse;font-size:13px}
+  table.data th,table.data td{border-bottom:1px solid var(--border);padding:7px 10px;
+       text-align:left;vertical-align:top}
+  table.data th{background:#f0f3f7;font-weight:600;font-size:12px;color:var(--muted);
+       position:sticky;top:0}
+  table.data tr:hover td{background:#f8fafc}
+  .sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+       background:#eef2f7;padding:1px 6px;border-radius:4px}
+  .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;
+       font-weight:500;white-space:nowrap}
+  .badge.warn{background:#fef3c7;color:#92400e}
+  .badge.err{background:#fee2e2;color:#991b1b}
+  .badge.ok{background:#dcfce7;color:#166534}
+  .badge.info{background:#dbeafe;color:#1e40af}
+  .badge.muted{background:#e5e9f0;color:#4b5563}
+  .badge.red{background:#fee2e2;color:#991b1b}
+  .badge.green{background:#dcfce7;color:#166534}
+  .price-old{color:var(--muted);text-decoration:line-through}
+  .chg-good{color:var(--green);font-weight:600}
+  .chg-bad{color:var(--red);font-weight:600}
+  .empty{padding:30px;text-align:center;color:var(--muted);font-size:14px}
+  .note{font-size:12px;color:var(--muted);margin-top:2px}
+  .toolbar{display:flex;justify-content:space-between;align-items:center;
+       margin-bottom:12px;gap:8px;flex-wrap:wrap}
+  details summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top:4px}
+  details div{font-size:11px;background:#f8fafc;padding:4px 8px;border-radius:4px;
+       margin-top:3px;font-family:ui-monospace,monospace;word-break:break-all}
+</style>
+</head>
+<body>
+
+<h1>Сверка прайс-листов</h1>
+<p class="hint">
+  Загрузите два файла (CSV / TSV / HTML-таблица). Приложение приведёт артикулы к единому виду,
+  пересчитает цену и остаток в штуки с учётом упаковки и покажет: новые позиции, изменения цены
+  и наличия, неизменённые строки и ошибки. Одинаковые дубли учитываются один раз,
+  конфликтующие — уходят на проверку. Нулевой остаток допустим, но помечается как «недоступен».
+</p>
+
+<div class="grid">
+  <div class="card">
+    <h2>Файл A — старый</h2>
+    <div class="file-input"><input type="file" id="fileA" accept=".csv,.txt,.tsv,.html,.htm"></div>
+    <div class="status" id="statusA">Файл не загружен</div>
+    <div class="header-row" id="headerWrapA" style="display:none">
+      Строка заголовков: <input type="number" id="headerIdxA" min="1" value="1">
+    </div>
+    <div class="preview" id="previewA"></div>
+    <div class="map-grid" id="mapA"></div>
+  </div>
+  <div class="card">
+    <h2>Файл B — новый</h2>
+    <div class="file-input"><input type="file" id="fileB" accept=".csv,.txt,.tsv,.html,.htm"></div>
+    <div class="status" id="statusB">Файл не загружен</div>
+    <div class="header-row" id="headerWrapB" style="display:none">
+      Строка заголовков: <input type="number" id="headerIdxB" min="1" value="1">
+    </div>
+    <div class="preview" id="previewB"></div>
+    <div class="map-grid" id="mapB"></div>
+  </div>
+</div>
+
+<div class="options">
+  <label>Цена указана:
+    <select id="optPriceMode">
+      <option value="pack">за упаковку</option>
+      <option value="unit">за штуку</option>
+    </select>
+  </label>
+  <label>Остаток указан:
+    <select id="optStockMode">
+      <option value="pack">в упаковках</option>
+      <option value="unit">в штуках</option>
+    </select>
+  </label>
+  <button class="primary" id="compareBtn" disabled>Сравнить</button>
+</div>
+
+<div id="resultsWrap" style="display:none">
+  <div class="toolbar">
+    <div class="tabs" id="tabs"></div>
+    <button class="secondary" id="exportBtn">Скачать отчёт CSV</button>
+  </div>
+  <div class="results"><div id="panels"></div></div>
+</div>
+
+<script>
+/* ============ Утилиты ============ */
+const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const fmtNum = n => (n == null || isNaN(n)) ? '—' : nf.format(n);
+const fmtRaw = n => (n == null || isNaN(n)) ? '' : String(n);
+
+function toNumber(v) {
+  if (v == null) return NaN;
+  let s = String(v).trim();
+  if (!s) return NaN;
+  s = s.replace(/[\s\u00a0]/g, '').replace(/[^\d,.\-]/g, '').replace(/,/g, '.');
+  if (!s || s === '-' || s === '.') return NaN;
+  const n = parseFloat(s);
+  return isNaN(n) ? NaN : n;
+}
+
+function normalizeSKU(v) {
+  if (v == null) return '';
+  return String(v).trim().toUpperCase()
+    .replace(/[^0-9A-ZА-ЯЁ]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+const round = (n, d) => { const f = Math.pow(10, d); return Math.round(n * f) / f; };
+const approxEq = (a, b) => {
+  if (isNaN(a) && isNaN(b)) return true;
+  if (isNaN(a) || isNaN(b)) return false;
+  return Math.abs(a - b) < 1e-6;
+};
+
+/* ============ Парсеры ============ */
+function detectDelimiter(text) {
+  const sample = text.split(/\r?\n/).slice(0, 8).join('\n');
+  const counts = {',':0, ';':0, '\t':0, '|':0};
+  let q = false;
+  for (const ch of sample) {
+    if (ch === '"') q = !q;
+    else if (!q && ch in counts) counts[ch]++;
+  }
+  return Object.keys(counts).reduce((a,b) => counts[a] >= counts[b] ? a : b);
+}
+
+function parseCSV(text) {
+  const delim = detectDelimiter(text);
+  const rows = [];
+  let row = [], field = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') {
+        if (text[i+1] === '"') { field += '"'; i++; }
+        else q = false;
+      } else field += c;
+    } else {
+      if (c === '"') q = true;
+      else if (c === delim) { row.push(field); field = ''; }
+      else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+      else if (c === '\r') { /* skip */ }
+      else field += c;
+    }
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+
+function parseHTMLTable(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const tables = [...doc.querySelectorAll('table')];
+  if (!tables.length) return [];
+  let table = tables[0], max = 0;
+  for (const t of tables) {
+    const n = t.querySelectorAll('tr').length;
+    if (n > max) { max = n; table = t; }
+  }
+  const rows = [];
+  for (const tr of table.querySelectorAll('tr')) {
+    const cells = [...tr.querySelectorAll('th,td')].map(c => c.textContent.trim());
+    if (cells.length) rows.push(cells);
+  }
+  return rows;
+}
+
+async function loadFile(file) {
+  const text = await file.text();
+  const isHtml = /\.html?$/i.test(file.name) || /^\s*</.test(text);
+  return isHtml ? parseHTMLTable(text) : parseCSV(text);
+}
+
+/* ============ Определение колонок ============ */
+const COLUMN_PATTERNS = {
+  sku:       [/артикул/i, /\bsku\b/i, /\bкод\b/i, /article/i, /^id$/i, /номер/i],
+  name:      [/назван/i, /наимен/i, /\bname\b/i, /товар/i, /описан/i, /\btitle\b/i],
+  price:     [/цена/i, /\bprice\b/i, /стоим/i, /\bcost\b/i, /прайс/i, /руб/i],
+  stock:     [/остат/i, /\bstock\b/i, /колич/i, /кол-во/i, /\bqty\b/i, /quantity/i, /налич/i, /available/i],
+  packaging: [/упаковк/i, /\bpack/i, /шт.*(в|на)\s*уп/i, /в\s*уп/i, /кратн/i, /множ/i],
+};
+
+function detectHeaderIndex(rows) {
+  const limit = Math.min(5, rows.length);
+  let best = 0, bestScore = -1;
+  for (let i = 0; i < limit; i++) {
+    let score = 0;
+    for (const cell of rows[i]) {
+      const c = String(cell).toLowerCase();
+      if (Object.values(COLUMN_PATTERNS).some(list => list.some(p => p.test(c)))) score++;
+    }
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  return best;
+}
+
+function detectMapping(headers) {
+  const mapping = { sku:-1, name:-1, price:-1, stock:-1, packaging:-1 };
+  const used = new Set();
+  for (const key of ['sku','price','stock','packaging','name']) {
+    let best = -1, bestScore = 0;
+    headers.forEach((h, i) => {
+      if (used.has(i) || !h) return;
+      const c = String(h).toLowerCase();
+      let score = 0;
+      for (const p of COLUMN_PATTERNS[key]) if (p.test(c)) score += 2;
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    if (best >= 0) { mapping[key] = best; used.add(best); }
+  }
+  return mapping;
+}
+
+/* ============ Состояние ============ */
+const state = { A: null, B: null, results: null };
+
+function setFile(side, fileName, rows) {
+  if (!rows.length) { alert('Не удалось прочитать таблицу из файла: ' + fileName); return; }
+  const headerIndex = detectHeaderIndex(rows);
+  const headers = rows[headerIndex].map(String);
+  const mapping = detectMapping(headers);
+  state[side] = { fileName, rows, headerIndex, headers, mapping };
+  document.getElementById('resultsWrap').style.display = 'none';
+  renderSide(side);
+  updateCompareBtn();
+}
+
+function renderSide(side) {
+  const d = state[side];
+  const previewEl = document.getElementById('preview' + side);
+  const mapEl     = document.getElementById('map' + side);
+  const statusEl  = document.getElementById('status' + side);
+  const wrapEl    = document.getElementById('headerWrap' + side);
+  const inputEl   = document.getElementById('headerIdx' + side);
+
+  if (!d) {
+    previewEl.innerHTML = ''; mapEl.innerHTML = '';
+    statusEl.textContent = 'Файл не загружен';
+    wrapEl.style.display = 'none';
+    return;
+  }
+  wrapEl.style.display = 'block';
+  inputEl.value = d.headerIndex + 1;
+  inputEl.max = d.rows.length;
+  statusEl.textContent = `${d.fileName} — ${d.rows.length} строк`;
+
+  const end = Math.min(d.rows.length, d.headerIndex + 6);
+  let html = '<table>';
+  for (let i = 0; i < end; i++) {
+    const tag = i === d.headerIndex ? 'th' : 'td';
+    html += '<tr>' + d.rows[i].slice(0, 8)
+      .map(c => `<${tag}>${escapeHtml(c)}</${tag}>`).join('') + '</tr>';
+  }
+  html += '</table>';
+  previewEl.innerHTML = html;
+  renderMapping(mapEl, side);
+}
+
+function renderMapping(container, side) {
+  const d = state[side];
+  container.innerHTML = '';
+  const fields = [
+    ['sku', 'Артикул *'],
+    ['name', 'Название'],
+    ['price', 'Цена *'],
+    ['stock', 'Остаток'],
+    ['packaging', 'Упаковка, шт/уп'],
+  ];
+  for (const [key, label] of fields) {
+    const wrap = document.createElement('div');
+    wrap.className = 'map-row';
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    const sel = document.createElement('select');
+    sel.innerHTML = '<option value="-1">— не использовать —</option>' +
+      d.headers.map((h, i) =>
+        `<option value="${i}">${escapeHtml(h || ('Колонка ' + (i+1)))}</option>`).join('');
+    sel.value = String(d.mapping[key]);
+    sel.onchange = () => { d.mapping[key] = +sel.value; };
+    wrap.append(lbl, sel);
+    container.appendChild(wrap);
+  }
+}
+
+function updateCompareBtn() {
+  document.getElementById('compareBtn').disabled = !(state.A && state.B);
+}
+
+/* ============ Извлечение и нормализация ============ */
+function extractItems(d) {
+  if (!d) return [];
+  const priceMode = document.getElementById('optPriceMode').value;
+  const stockMode = document.getElementById('optStockMode').value;
+  const { rows, headerIndex, mapping } = d;
+  const items = [];
+
+  for (let i = headerIndex + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.every(c => String(c ?? '').trim() === '')) continue;
+
+    const get = key => mapping[key] >= 0 ? (row[mapping[key]] ?? '') : '';
+    const rawSku   = get('sku');
+    const sku      = normalizeSKU(rawSku);
+    const name     = String(get('name') || '').trim();
+    const rawPrice = get('price');
+    const rawStock = get('stock');
+    const rawPack  = get('packaging');
+
+    const issues = [];
+
+    if (!sku) issues.push({ level:'error', msg:'Пустой или некорректный артикул' });
+
+    const priceNum = toNumber(rawPrice);
+    if (isNaN(priceNum))      issues.push({ level:'error', msg:'Пустая или некорректная цена' });
+    else if (priceNum < 0)    issues.push({ level:'error', msg:'Отрицательная цена' });
+
+    let stockNum = toNumber(rawStock);
+    if (isNaN(stockNum)) {
+      stockNum = 0;
+      if (String(rawStock).trim() === '')
+        issues.push({ level:'warn', msg:'Остаток не указан — принят за 0' });
+      else
+        issues.push({ level:'error', msg:'Некорректный остаток' });
+    } else if (stockNum < 0) {
+      issues.push({ level:'error', msg:'Отрицательный остаток' });
+    }
+
+    let packNum = 1;
+    if (mapping.packaging >= 0) {
+      const p = toNumber(rawPack);
+      if (isNaN(p) || p <= 0) {
+        issues.push({ level:'error', msg:'Нулевая или не указана упаковка — требуется проверка' });
+        packNum = NaN;
+      } else packNum = p;
+    }
+
+    let priceUnit = priceNum;
+    let stockUnits = stockNum;
+    if (!isNaN(packNum) && packNum > 0) {
+      priceUnit  = priceMode === 'pack' ? priceNum / packNum : priceNum;
+      stockUnits = stockMode === 'pack' ? stockNum * packNum : stockNum;
+    }
+    if (!isNaN(priceUnit))  priceUnit  = round(priceUnit, 4);
+    if (!isNaN(stockUnits)) stockUnits = round(stockUnits, 4);
+
+    items.push({
+      sku, name,
+      rawSku: String(rawSku ?? '').trim(),
+      price: priceNum, stock: stockNum, pack: packNum,
+      priceUnit, stockUnits,
+      rowNumber: i + 1,
+      raw: row.slice(),
+      issues,
+      unavailable: stockUnits === 0,
+    });
+  }
+  return items;
+}
+
+function groupItems(items) {
+  const groups = new Map();
+  const orphans = [];
+  for (const it of items) {
+    if (!it.sku) { orphans.push(it); continue; }
+    if (!groups.has(it.sku)) groups.set(it.sku, []);
+    groups.get(it.sku).push(it);
+  }
+  return { groups, orphans };
+}
+
+const signature = it => JSON.stringify([
+  it.name, it.price, it.stock, it.pack, it.priceUnit, it.stockUnits
+]);
+
+function resolveGroup(list) {
+  if (list.length === 1) return { type:'single', item:list[0], rows:[list[0].rowNumber] };
+  const sig0 = signature(list[0]);
+  if (list.every(it => signature(it) === sig0))
+    return { type:'duplicate-identical', item:list[0], rows:list.map(it => it.rowNumber) };
+  return { type:'duplicate-conflict', items:list, rows:list.map(it => it.rowNumber) };
+}
+
+/* ============ Сравнение ============ */
+function compare(oldFile, newFile) {
+  const oldItems = extractItems(oldFile);
+  const newItems = extractItems(newFile);
+  const oldG = groupItems(oldItems);
+  const newG = groupItems(newItems);
+
+  const errors = [];
+  const errorSkus = new Set();
+
+  const pushError = (sku, side, message, items) => {
+    errors.push({ sku, side, message, items, rows: items.map(it => it.rowNumber) });
+  };
+
+  for (const it of oldG.orphans) {
+    const e = it.issues.find(x => x.level === 'error');
+    pushError(it.rawSku || '(нет артикула)', 'A', e ? e.msg : 'Нет артикула', [it]);
+  }
+  for (const it of newG.orphans) {
+    const e = it.issues.find(x => x.level === 'error');
+    pushError(it.rawSku || '(нет артикула)', 'B', e ? e.msg : 'Нет артикула', [it]);
+  }
+
+  const oldResolved = new Map();
+  for (const [sku, list] of oldG.groups) {
+    const r = resolveGroup(list);
+    oldResolved.set(sku, r);
+    if (r.type === 'duplicate-conflict') {
+      errorSkus.add(sku);
+      pushError(sku, 'A', 'Конфликтующие дубликаты в файле A', r.items);
+    }
+  }
+  const newResolved = new Map();
+  for (const [sku, list] of newG.groups) {
+    const r = resolveGroup(list);
+    newResolved.set(sku, r);
+    if (r.type === 'duplicate-conflict') {
+      errorSkus.add(sku);
+      pushError(sku, 'B', 'Конфликтующие дубликаты в файле B', r.items);
+    }
+  }
+
+  for (const [sku, r] of oldResolved) {
+    if (r.type === 'duplicate-conflict') continue;
+    const errs = r.item.issues.filter(x => x.level === 'error');
+    if (errs.length) {
+      errorSkus.add(sku);
+      pushError(sku, 'A', errs.map(x => x.msg).join('; '), [r.item]);
+    }
+  }
+  for (const [sku, r] of newResolved) {
+    if (r.type === 'duplicate-conflict') continue;
+    const errs = r.item.issues.filter(x => x.level === 'error');
+    if (errs.length) {
+      errorSkus.add(sku);
+      pushError(sku, 'B', errs.map(x => x.msg).join('; '), [r.item]);
+    }
+  }
+
+  const newPositions = [], priceChanges = [], stockChanges = [],
+        unchanged = [], removed = [];
+
+  for (const sku of new Set([...oldResolved.keys(), ...newResolved.keys()])) {
+    if (errorSkus.has(sku)) continue;
+    const o = oldResolved.get(sku);
+    const n = newResolved.get(sku);
+
+    if (o && !n) {
+      removed.push({ sku, oldItem:o.item, oldRows:o.rows });
+    } else if (!o && n) {
+      newPositions.push({ sku, newItem:n.item, newRows:n.rows });
+    } else if (o && n) {
+      const pCh = !approxEq(o.item.priceUnit, n.item.priceUnit);
+      const sCh = !approxEq(o.item.stockUnits, n.item.stockUnits);
+      if (pCh) priceChanges.push({ sku, oldItem:o.item, newItem:n.item,
+                                   oldRows:o.rows, newRows:n.rows });
+      if (sCh) stockChanges.push({ sku, oldItem:o.item, newItem:n.item,
+                                   oldRows:o.rows, newRows:n.rows });
+      if (!pCh && !sCh) unchanged.push({ sku, oldItem:o.item, newItem:n.item,
+                                         oldRows:o.rows, newRows:n.rows });
+    }
+  }
+
+  return { newPositions, priceChanges, stockChanges, unchanged, removed, errors };
+}
+
+/* ============ Отрисовка результатов ============ */
+const TABS = [
+  { key:'newPositions', label:'Новые позиции' },
+  { key:'priceChanges', label:'Изменения цены' },
+  { key:'stockChanges', label:'Изменения наличия' },
+  { key:'unchanged',    label:'Без изменений' },
+  { key:'errors',       label:'Ошибки / Проверка' },
+  { key:'removed',      label:'Удалённые' },
+];
+
+function renderResults(res) {
+  state.results = res;
+  const tabsEl = document.getElementById('tabs');
+  const panelsEl = document.getElementById('panels');
+  tabsEl.innerHTML = ''; panelsEl.innerHTML = '';
+  document.getElementById('resultsWrap').style.display = '';
+
+  TABS.forEach((t, idx) => {
+    const count = (res[t.key] || []).length;
+    const btn = document.createElement('button');
+    btn.className = 'tab' + (idx === 0 ? ' active' : '');
+    btn.dataset.key = t.key;
+    btn.innerHTML = `${t.label} <span class="count">${count}</span>`;
+    btn.onclick = () => activateTab(t.key);
+    tabsEl.appendChild(btn);
+
+    const panel = document.createElement('div');
+    panel.className = 'tab-panel' + (idx === 0 ? ' active' : '');
+    panel.dataset.key = t.key;
+    panel.innerHTML = renderPanel(t.key, res[t.key] || []);
+    panelsEl.appendChild(panel);
+  });
+}
+
+function activateTab(key) {
+  document.querySelectorAll('#tabs .tab').forEach(b =>
+    b.classList.toggle('active', b.dataset.key === key));
+  document.querySelectorAll('#panels .tab-panel').forEach(p =>
+    p.classList.toggle('active', p.dataset.key === key));
+}
+
+const emptyMsg = () => '<div class="empty">Нет записей в этой категории</div>';
+
+function skuCell(sku, item) {
+  const raw = item?.rawSku ?? '';
+  const extra = raw && raw !== sku ? `<div class="note">исходный: ${escapeHtml(raw)}</div>` : '';
+  return `<span class="sku">${escapeHtml(sku)}</span>${extra}`;
+}
+
+function dupBadge(rows) {
+  if (!rows || rows.length <= 1) return '';
+  return `<span class="badge info">дубль ×${rows.length}</span>`;
+}
+
+function stockBadge(item) {
+  if (!item) return '';
+  const parts = [];
+  if (item.stockUnits === 0)
+    parts.push('<span class="badge muted">недоступен для публикации</span>');
+  const warns = item.issues.filter(x => x.level === 'warn');
+  if (warns.length)
+    parts.push(`<span class="badge warn">${escapeHtml(warns.map(w => w.msg).join('; '))}</span>`);
+  return parts.join(' ');
+}
+
+function changeSpan(oldV, newV, higherIsBad) {
+  const up = newV > oldV;
+  const cls = up === higherIsBad ? 'chg-bad' : 'chg-good';
+  return `<span class="price-old">${fmtNum(oldV)}</span> → <span class="${cls}">${fmtNum(newV)}</span>`;
+}
+
+function deltaBadge(oldV, newV, higherIsBad) {
+  if (!isFinite(oldV) || oldV === 0) return '';
+  const p = (newV - oldV) / oldV * 100;
+  const up = p > 0;
+  const cls = up === higherIsBad ? 'red' : 'green';
+  const sign = p >= 0 ? '+' : '';
+  return `<span class="badge ${cls}">${sign}${p.toFixed(1)}%</span>`;
+}
+
+function packCell(a, b) {
+  const fa = (a != null && !isNaN(a)) ? fmtNum(a) : '—';
+  const fb = (b != null && !isNaN(b)) ? fmtNum(b) : '—';
+  return (fa === fb) ? fa : `${fa} → ${fb}`;
+}
+
+function panelHead(title, n) {
+  return `<div style="margin-bottom:8px;font-size:13px;color:var(--muted)">
+            ${title}: <b>${n}</b></div>`;
+}
+
+function renderPanel(key, list) {
+  if (!list.length) return emptyMsg();
+  switch (key) {
+    case 'newPositions': return renderNew(list);
+    case 'priceChanges': return renderPrices(list);
+    case 'stockChanges': return renderStocks(list);
+    case 'unchanged':    return renderUnchanged(list);
+    case 'errors':       return renderErrors(list);
+    case 'removed':      return renderRemoved(list);
+  }
+  return '';
+}
+
+function renderNew(list) {
+  const rows = list.map(({sku, newItem:it, newRows}) => `
+    <tr>
+      <td>${skuCell(sku, it)} ${dupBadge(newRows)}</td>
+      <td>${escapeHtml(it.name || '—')}</td>
+      <td>${fmtNum(it.priceUnit)}</td>
+      <td>${fmtNum(it.stockUnits)}</td>
+      <td>${(it.pack != null && !isNaN(it.pack)) ? fmtNum(it.pack) : '—'}</td>
+      <td>${newRows.join(', ')}</td>
+      <td>${stockBadge(it)}</td>
+    </tr>`).join('');
+  return panelHead('Новых позиций', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Название</th><th>Цена за шт</th><th>Остаток, шт</th>
+      <th>Упаковка</th><th>Строка B</th><th>Статус</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderPrices(list) {
+  const rows = list.map(({sku, oldItem:o, newItem:n, oldRows, newRows}) => `
+    <tr>
+      <td>${skuCell(sku, n)} ${dupBadge([...oldRows, ...newRows])}</td>
+      <td>${escapeHtml(n.name || o.name || '—')}</td>
+      <td>${changeSpan(o.priceUnit, n.priceUnit, true)} ${deltaBadge(o.priceUnit, n.priceUnit, true)}</td>
+      <td>${packCell(o.pack, n.pack)}</td>
+      <td>${fmtNum(n.stockUnits)}</td>
+      <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
+      <td>${stockBadge(n)}</td>
+    </tr>`).join('');
+  return panelHead('Изменений цены', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Название</th><th>Цена за шт (было → стало)</th>
+      <th>Упаковка A → B</th><th>Остаток, шт (B)</th><th>Строки A / B</th><th>Статус</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderStocks(list) {
+  const rows = list.map(({sku, oldItem:o, newItem:n, oldRows, newRows}) => `
+    <tr>
+      <td>${skuCell(sku, n)} ${dupBadge([...oldRows, ...newRows])}</td>
+      <td>${escapeHtml(n.name || o.name || '—')}</td>
+      <td>${changeSpan(o.stockUnits, n.stockUnits, false)} ${deltaBadge(o.stockUnits, n.stockUnits, false)}</td>
+      <td>${fmtNum(n.priceUnit)}</td>
+      <td>${oldRows.join(', ')} / ${newRows.join(', ')}</td>
+      <td>${stockBadge(n)}</td>
+    </tr>`).join('');
+  return panelHead('Изменений наличия', list.length) +
+    `<table class="data"><thead><tr>
+      <th>Артикул</th><th>Название</th><th>Остаток, шт (было → стало)</th>
+      <th>Цена за шт (B)</th><th>Строки A / B</th><th>Статус</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderUnchanged(list) {
+  const rows = list.map
